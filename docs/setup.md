@@ -318,20 +318,9 @@ Ensure the following directories and files exist:
     - Must contain `Instrument.cfg`
 
 ### 6.5 Stage Positions
-These limits define the allowable motion range for each axis and are used to prevent physical hardware collisions. They are keyed by **GUI axis** (X/Y/Z as the user sees them). Swap Sample parks outside this box and bypasses these limits.
+``STAGE_POSITION_LIMITS`` define the allowable motion range for each axis in **nanometers** and are used to prevent physical hardware collisions. They are keyed by **GUI axis** (X/Y/Z as the user sees them). Swap Sample parks outside this box and bypasses these limits.
 
 **Important Note:** These limitations only restrict user control of stage movement through the GUI. During initialization and upon connection, some stages will move to their physically encoded limits, such as the Xeryon stage. This code does not alter internal functionality; it only limits which movement commands can be sent through the application.
-
-All values are specified in **nanometers**.
-```python
-STAGE_POSITION_LIMITS = {
-    "axis_limits": {
-        "X": {"min": -4e6, "max": 9e6},  # -4mm to 9mm
-        "Y": {"min": -4e6, "max": 9e6},  # -4mm to 9mm
-        "Z": {"min": -5e5, "max": 2.5e6},  # -0.5mm to 2.5mm
-    },
-}
-```
 
 The GUI axis frame is mapped to hardware axis letters in a single place, `STAGE_AXIS_MAP`. The Xeryon X/Y axes are swapped relative to the GUI to match the camera feed orientation; other backends map 1:1. All axis-swap logic derives from this map.
 ```python

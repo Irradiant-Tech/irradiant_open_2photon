@@ -9,11 +9,12 @@ It is intended for hardware testing and validation outside the main
 Irradiant-2photon application.
 
 To run:
-    python tests/set_voltage_all_channels.py
+    python tools/set_voltage_all_channels.py
 """
 
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import DoubleVar, Label, messagebox
@@ -24,7 +25,7 @@ sys.path.insert(0, str(project_root))
 
 from config import AOM_VOLTAGE_RANGE, CHANNELS, THREADING_CONFIG, VOLTAGE_AMPLITUDES
 from hardware.voltage_device.voltage_devices import AnalogDevice, get_voltage_device
-from utils.stop_flag import StopFlag
+from utils.flags import Outputting, StopFlag
 
 
 class VoltageController:
@@ -33,6 +34,7 @@ class VoltageController:
     def __init__(self):
         self.voltage_thread: Optional[threading.Thread] = None
         self.stop_flag: Optional[StopFlag] = None
+        self.outputting: Optional[Outputting] = None
         self.voltage_device: Optional[AnalogDevice]
         self.voltage_device_str: Optional[str]
 
@@ -42,59 +44,62 @@ class VoltageController:
         self,
         channel: str | List[str],
         voltage: float | List[float],
-    ) -> bool:
+        wait_for_output: bool = False,
+    ) -> tuple[bool, str | None]:
         """
-        Start constant voltage output on one or more channels.
+        Start constant voltage output and return (success, error_message).
 
         Args:
             - channel: Channel name or list of channel names
             - voltage: Voltage or list of voltages corresponding to channels
+            - wait_for_output: Wait until the new voltage output has started.
         """
         if not self.voltage_device:
-            messagebox.showerror("Error", "No voltage device connected.")
-            return False
+            return False, "No voltage device connected."
 
         channel_names = [channel] if isinstance(channel, str) else list(channel)
         voltages = [voltage] if isinstance(voltage, (int, float)) else list(voltage)
 
         if len(channel_names) != len(voltages):
-            messagebox.showerror(
-                "Invalid Input",
-                "Channel and voltage must be the same length.",
-            )
-            return False
+            return False, "Channel and voltage must be the same length."
 
         if len(set(channel_names)) != len(channel_names):
-            messagebox.showerror(
-                "Invalid Input",
-                "All channels must be unique.",
-            )
-            return False
+            return False, "All channels must be unique."
 
         for ch in channel_names:
             if ch not in CHANNELS:
-                messagebox.showerror(
-                    "Invalid Channel",
-                    f"Channel '{ch}' is not valid.",
-                )
-                return False
+                return False, f"Channel '{ch}' is not valid."
 
-        # Stop any existing output
-        self.stop_voltage_output()
-        self.stop_flag = StopFlag()
+        try:
+            # Stop any existing output
+            self.stop_voltage_output()
+            self.stop_flag = StopFlag()
+            self.outputting = Outputting()
 
-        self.voltage_thread = threading.Thread(
-            target=self.voltage_device.output_constant_voltage,
-            kwargs={
-                "channel": channel_names,
-                "voltage": voltages,
-                "stop_flag": self.stop_flag,
-            },
-            daemon=True,
-        )
-        self.voltage_thread.start()
+            self.voltage_thread = threading.Thread(
+                target=self.voltage_device.output_constant_voltage,
+                kwargs={
+                    "channel": channel_names,
+                    "voltage": voltages,
+                    "stop_flag": self.stop_flag,
+                    "outputting": self.outputting,
+                },
+                daemon=True,
+            )
+            self.voltage_thread.start()
 
-        return True
+            if wait_for_output:
+                start_time = time.monotonic()
+                wait_timeout_ms_s = THREADING_CONFIG["wait_timeout_ms"] / 1000
+                while not self.outputting.outputting:
+                    if time.monotonic() > start_time + wait_timeout_ms_s:
+                        self.stop_voltage_output()
+                        return False, "Voltage output did not start in time."
+                    time.sleep(THREADING_CONFIG["voltage_output_poll_interval_s"])
+
+            return True, None
+        except Exception as e:
+            return False, str(e)
 
     def stop_voltage_output(self):
         """Stop voltage output safely."""
@@ -102,7 +107,7 @@ class VoltageController:
             self.stop_flag.stop = True
 
         if self.voltage_thread and self.voltage_thread.is_alive():
-            self.voltage_thread.join(timeout=THREADING_CONFIG["wait_timeout"])
+            self.voltage_thread.join(timeout=THREADING_CONFIG["wait_timeout_ms"] / 1000)
             if self.voltage_thread.is_alive():
                 raise RuntimeError("Voltage thread did not stop in time.")
 
@@ -212,12 +217,15 @@ class MultiChannelVoltageGUI:
             return
 
         # Start output
-        if self.controller.set_voltages(
+        success, error = self.controller.set_voltages(
             channel=list(voltages_dict.keys()), voltage=list(voltages_dict.values())
-        ):
+        )
+        if success:
             # Update last set voltage values
             for ch, v in voltages_dict.items():
                 self.last_value_labels[ch].config(text=f"{v:.3f} V")
+        else:
+            messagebox.showerror("Voltage Output Error", error)
 
     def zero_all(self):
         """Set all input voltages to 0.0 and apply them."""

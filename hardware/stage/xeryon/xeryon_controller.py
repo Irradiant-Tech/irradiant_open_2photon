@@ -171,7 +171,7 @@ class XeryonController:
                 position = self.get_position()
                 if position is not None:
                     self.position = position
-                time.sleep(THREADING_CONFIG["position_monitor_interval"])
+                time.sleep(THREADING_CONFIG["position_monitor_interval_s"])
 
         self._position_timer = threading.Thread(target=monitor_position, daemon=True)
         self._position_timer.start()

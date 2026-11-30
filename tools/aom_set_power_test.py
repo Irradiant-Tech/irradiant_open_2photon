@@ -11,7 +11,7 @@ imported from config.py:
 - The maximum AOM voltage (AOM_VOLTAGE_RANGE[1]) is set from VOLTAGE_AMPLITUDES["aom"]
 
 To run:
-    python tests/aom_set_power_test.py
+    python tools/aom_set_power_test.py
 
 Requirements:
     - NI-DAQmx installed

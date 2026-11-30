@@ -89,7 +89,7 @@ CHANNELS = {
 # Maximum absolute output voltages (V); the AOM uses only the positive range.
 # The X limit includes scan extension and preacceleration; the Y limit sets its full FOV.
 # FOV_UPPER_LIMIT_V separately limits the full X voltage span before preacceleration.
-VOLTAGE_AMPLITUDES = {"x_galvo": 6.0, "y_galvo": 2.5, "aom": 3.0, "z_piezo": 1.0}
+VOLTAGE_AMPLITUDES = {"x_galvo": 6.0, "y_galvo": 2.5, "aom": 5.0, "z_piezo": 1.0}
 
 # AOM voltage range is 0 V to +VOLTAGE_AMPLITUDES["aom"], rather than +/-VOLTAGE_AMPLITUDES["aom"].
 AOM_VOLTAGE_RANGE = (0, VOLTAGE_AMPLITUDES["aom"])
@@ -182,11 +182,12 @@ TIMING = {
 }
 
 THREADING_CONFIG = {
-    "position_update_interval": 100,  # ms
-    "state_save_interval": 5000,  # ms
-    "joystick_poll_interval": 0.1,  # time between joystick polls (s)
-    "position_monitor_interval": 0.05,  # time between position updates (s)
-    "wait_timeout": 15000,  # ms
+    "position_update_interval_ms": 100,  # ms
+    "state_save_interval_ms": 5000,  # ms
+    "wait_timeout_ms": 30000,  # ms
+    "joystick_poll_interval_s": 0.1,  # time between joystick polls (s)
+    "position_monitor_interval_s": 0.05,  # time between position updates (s)
+    "voltage_output_poll_interval_s": 0.001,  # time between checks for voltage output to start (s)
 }
 
 # ============================================================================

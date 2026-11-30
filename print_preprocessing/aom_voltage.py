@@ -1,9 +1,13 @@
 """Convert normalized laser power fractions to normalized AOM voltage values.
 
 The CSV contains power in any consistent units (such as mW) and physical AOM
-voltages in volts. The table is truncated at the configured AOM amplitude,
-with an interpolated endpoint when needed, then both columns are normalized to
-that operating range. The resulting AOM signal remains as normalized voltages;
+voltages in volts. The table is truncated at the first crossing of the configured
+AOM amplitude, with an interpolated endpoint when needed; otherwise the full LUT
+is retained. Powers are normalized from the first to the last retained row to
+0-100%, while voltages are divided by the configured AOM amplitude; 100%
+uses the last LUT voltage when the full LUT stays below that amplitude.
+
+The resulting AOM signal remains as normalized voltages;
 the DAQ converts it to physical voltage by multiplying by the configured AOM
 channel amplitude.
 """
@@ -15,6 +19,7 @@ import torch
 
 from config import (
     AOM_PROCESSING_DTYPE_TORCH,
+    AOM_VOLTAGE_RANGE,
     FP16_POS_INF_BITS,
     FP16_POS_ZERO_BITS,
     FP16_WORKING_LIMIT,
@@ -72,6 +77,28 @@ def _linear_interp_inplace(
     del b, idx
 
 
+def _max_power(max_voltage, voltages, powers):
+    """Find the power cutoff to normalize to 100%
+
+    Use first crossing because voltages aren't guaranteed non-decrease: np.interp over
+    the full LUT is invalid since later crossings include voltages above the limit.
+    """
+    # First crossing keeps the range within the voltage limit
+    crossings = np.flatnonzero(voltages >= max_voltage)
+    if not crossings.size:  # No crossing, use the full LUT
+        return powers[-1]
+    end = int(crossings[0])
+    # If any consecutive rows also have the max allowed voltage, preserve them
+    while end + 1 < len(voltages) and voltages[end + 1] == voltages[end] == max_voltage:
+        end += 1
+    if voltages[end] == max_voltage:
+        return powers[end]
+    # Find power at the voltage limit using the enteries below and above
+    return np.interp(
+        max_voltage, voltages[end - 1 : end + 1], powers[end - 1 : end + 1]
+    )
+
+
 class AOMCalibrator:
     """AOM calibration data and its precomputed interpolation lookup tables."""
 
@@ -81,55 +108,40 @@ class AOMCalibrator:
                                   column 1 = power in any consistent units
                                   column 2 = AOM voltage in volts
         """
+        self.max_aom_voltage = VOLTAGE_AMPLITUDES["aom"]
+        # Keep the lower hardware limit at 0 V; only the upper limit is configurable.
+        self.aom_voltage_range = (AOM_VOLTAGE_RANGE[0], self.max_aom_voltage)
         self.calibration_file = calibration_file
-        self.max_voltage = VOLTAGE_AMPLITUDES["aom"]
         self.scale_factor = 1.0
         self.fp16_voltage_table: torch.Tensor | None = None
         self.powers_lut: torch.Tensor | None = None
         self.slopes: torch.Tensor | None = None
         self.intercepts: torch.Tensor | None = None
 
-        # Keep the source data in FP64 to avoid introducing FP noise
-        self.lut_data = np.loadtxt(
-            self.calibration_file, delimiter=",", skiprows=1, ndmin=2
+        voltages, powers, self.warnings = validate_lut_data(
+            calibration_file, self.max_aom_voltage
         )
-        if self.lut_data.shape[1] != 2:
-            raise ValueError(
-                "AOM calibration file must contain exactly 2 columns (power and AOM voltage in volts)."
-            )
-        if self.lut_data.shape[0] < 2:
-            raise ValueError(
-                "AOM calibration file must contain at least 2 data rows after the header."
-            )
-        if not np.isfinite(self.lut_data).all():
-            raise ValueError("AOM calibration file must contain only finite values.")
-        if not np.array_equal(self.lut_data[0], [0.0, 0.0]):
-            raise ValueError(
-                "AOM calibration file must start with (0, 0): zero power should map to zero AOM voltage."
-            )
-        powers = self.lut_data[:, 0]
-        voltages = self.lut_data[:, 1]
-        if not np.all(powers >= 0) or not np.all(voltages >= 0):
-            raise ValueError(
-                "AOM calibration powers and voltages must be non-negative."
-            )
-        if not np.all(np.diff(powers) > 0) or not np.all(np.diff(voltages) > 0):
-            raise ValueError(
-                "AOM calibration powers and voltages must be strictly increasing."
-            )
-        if voltages[-1] < self.max_voltage:
-            raise ValueError(
-                f"AOM calibration max. voltage ({voltages[-1]:.2f} V) is below the configured AOM max. voltage ({self.max_voltage} V)."
-            )
 
-        # Clamp calibrated range to configured maximum voltage and add exact
+        # Clamp calibrated range to configured maximum voltage and add
         # endpoint to LUT for when the maximum lies between CSV rows.
-        max_power = np.interp(self.max_voltage, voltages, powers)
-        clamped = voltages < self.max_voltage
-        # First entry is (0, 0);  normalization only requires division by each column's maximum.
-        powers = np.append(powers[clamped], max_power) / max_power
-        voltages = np.append(voltages[clamped], self.max_voltage) / self.max_voltage
+        max_power = _max_power(self.max_aom_voltage, voltages, powers)
+        clamped = powers <= max_power
+        powers, voltages = powers[clamped], voltages[clamped]
+        if powers[-1] < max_power:
+            powers = np.append(powers, max_power)
+            voltages = np.append(voltages, self.max_aom_voltage)
+        # Normalize to power fraction
+        powers = (powers - powers[0]) / (powers[-1] - powers[0])
+        # Normalize physical voltages to fractions of the hardware output range
+        # such that a LUT ending below the hardware maximum ends below 1
+        voltages = (voltages - self.aom_voltage_range[0]) / (
+            self.aom_voltage_range[1] - self.aom_voltage_range[0]
+        )
 
+        self.voltage_endpoint_lower = float(voltages[0])
+        self.voltage_endpoint_upper = float(voltages[-1])
+
+        # Keep the source data in FP64 to avoid introducing FP noise
         self.powers_lut_fp64 = torch.tensor(powers, dtype=torch.float64)
         self.voltages_lut_fp64 = torch.tensor(voltages, dtype=torch.float64)
         self.slopes_fp64, self.intercepts_fp64 = _compute_slopes_and_intercepts(
@@ -202,7 +214,10 @@ class AOMCalibrator:
             vals_to_interp, self.powers_lut, self.slopes, self.intercepts
         )
 
-        # Normalized endpoints already map to themselves; replace only interior values
+        # Map endpoints to the LUT's normalized boundary voltages.
+        # Interior values are overwritten below by ``masked_scatter_``.
+        matrix.mul_(self.voltage_endpoint_upper - self.voltage_endpoint_lower)
+        matrix.add_(self.voltage_endpoint_lower)
         matrix.masked_scatter_(mask, vals_to_interp)
 
         # Clamp to keep interpolated voltages within the normalized range
@@ -253,3 +268,45 @@ class AOMCalibrator:
             self._lookup_fp16_voltage(matrix)
         else:  # (torch.float32, torch.float64)
             self._interpolate_AOM_voltage(matrix)
+
+
+def validate_lut_data(
+    calibration_file: str, max_aom_voltage: float
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Validate and load calibration data and return voltage and power arrays.
+    Returns any warnings associated with the LUT."""
+    lut_data = np.loadtxt(calibration_file, delimiter=",", skiprows=1, ndmin=2)
+    if lut_data.shape[1] != 2:
+        raise ValueError(
+            "AOM calibration file must contain exactly 2 columns (power and AOM voltage)."
+        )
+    if lut_data.shape[0] < 2:
+        raise ValueError(
+            "AOM calibration file must contain at least 2 data rows after the header."
+        )
+    if not np.isfinite(lut_data).all():
+        raise ValueError("AOM calibration file must contain only finite values.")
+
+    powers = lut_data[:, 0]
+    voltages = lut_data[:, 1]
+    # Starting at/above the limit leaves no interpolation segment or power range to normalize
+    if voltages[0] >= max_aom_voltage:
+        raise ValueError(
+            "LUT starting voltage must be below the selected laser's AOM voltage limit."
+        )
+    if not np.all(powers >= 0) or not np.all(voltages >= 0):
+        raise ValueError("AOM calibration powers and voltages must be non-negative.")
+    if not np.all(np.diff(powers) > 0):
+        raise ValueError("AOM calibration powers must be strictly increasing.")
+
+    warnings = []
+    if not np.all(np.diff(voltages) >= 0):
+        warnings.append("LUT contains decreasing voltages as power increases.")
+    if not np.array_equal(lut_data[0], [0.0, 0.0]):
+        warnings.append(
+            f"LUT does not start at (0, 0). Power is normalized to 0 - 100%; "
+            f"0% input power maps to the first LUT voltage ({voltages[0]:g} V)."
+            f"\n❗Blank lines or frames will not be skipped."
+        )
+
+    return voltages, powers, warnings

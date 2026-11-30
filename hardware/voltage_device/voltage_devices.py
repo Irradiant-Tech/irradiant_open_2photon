@@ -9,7 +9,7 @@ from hardware.voltage_device.daq import (
     is_daq_connected,
     output_constant_voltage_daq,
 )
-from utils.stop_flag import StopFlag
+from utils.flags import StopFlag
 
 
 @dataclass(frozen=True)

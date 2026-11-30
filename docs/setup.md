@@ -224,7 +224,7 @@ Always verify amplifier, galvo, AOM, and piezo limits before modifying these val
 # Maximum absolute output voltages (V); the AOM uses only the positive range.
 # The X limit includes scan extension and preacceleration; the Y limit sets its full FOV.
 # FOV_UPPER_LIMIT_V separately limits the full X voltage span before preacceleration.
-VOLTAGE_AMPLITUDES = {"x_galvo": 6.0, "y_galvo": 2.5, "aom": 3.0, "z_piezo": 1.0}
+VOLTAGE_AMPLITUDES = {"x_galvo": 6.0, "y_galvo": 2.5, "aom": 5.0, "z_piezo": 1.0}
 ```
 
 #### X Galvo Line Timing
@@ -243,11 +243,10 @@ The integer oversampling factor determines the actual pixel dwell time at the re
 The expected input format for printing is **voxel values, which are expected to be normalized between 0 and 1** and are interpreted as **relative laser power**. See [README.md &rarr; Input File Format](../README.md) for more details.
 
 - A voxel value of:
-  - `0.0` represents 0 V output (0% laser power)
-  - `1.0` represents `VOLTAGE_AMPLITUDES["aom"]` volts (**100% laser power**)
-- Values between `0.0` and `1.0` in the input array are converted to a voltage value between `0 V` and the configured AOM voltage amplitude.
-
-The configured AOM amplitude defines the maximum voltage used for printing. Changing the amplitude selects a different operating range from the same calibration, provided the CSV covers the new maximum voltage.
+  - `0.0` maps to the first LUT voltage.
+  - `1.0` represents **100% of the retained power range**, mapping to `VOLTAGE_AMPLITUDES["aom"]` or the LUT's last voltage if the entire LUT stays below that limit.
+- Intermediate values are converted to voltages by interpolating within the retained calibration.
+- `VOLTAGE_AMPLITUDES["aom"]` defines the voltage ceiling for printing, but raising it beyond the LUT's voltage range does not extend the calibration.
 
 **Power Fraction to Voltage Conversion:**
 
@@ -256,12 +255,15 @@ Select a calibration CSV using **Load AOM LUT** in the GUI's **Calibration** sec
 The CSV must have a header row and at least two data rows with exactly two columns:
 
 - Column 1: power in any consistent units (such as mW), non-negative and strictly increasing.
-- Column 2: physical AOM drive voltage in volts, non-negative and strictly increasing.
-- All values must be finite, and the first data point must be exactly `(0, 0)`.
-- The final voltage must be at least `VOLTAGE_AMPLITUDES["aom"]`. A LUT ending below that maximum is rejected.
-- An example LUT measured on the reference system (0–3 V) is provided in [print_preprocessing/calibration_files/aom_voltage_lut_example.csv](../print_preprocessing/calibration_files/aom_voltage_lut_example.csv).
+- Column 2: physical AOM voltage in volts, non-negative; decreasing voltages give a warning.
+- All values must be finite, and the first voltage must be below `VOLTAGE_AMPLITUDES["aom"]`.
+- `(0, 0)` start recommended. Otherwise, 0% maps to the first LUT voltage, and blank lines or frames will not be skipped. Produces a warning if LUT does not start with `(0,0)`.
+- A LUT that stays below `VOLTAGE_AMPLITUDES["aom"]` results in its last row defining 100% power.
 
-The software retains the range from `0 V` to the configured AOM maximum voltage and divides the retained power values by the power at that voltage. A voxel value of `1.0` maps to the configured maximum voltage, while intermediate voxel values represent fractions of the power available at that voltage.
+The software truncates the LUT at the first crossing of `VOLTAGE_AMPLITUDES["aom"]`, adding an interpolated endpoint if needed; if there is no crossing, it uses the full LUT. It normalizes the retained power range from the first to the last row to 0–100%. Thus 100% maps to the retained last voltage, even when it is below the configured maximum.
+
+An example LUT measured on the reference system is provided in [print_preprocessing/calibration_files/aom_voltage_lut_example.csv](../print_preprocessing/calibration_files/aom_voltage_lut_example.csv).
+
 
 - **If grayscale printing does not behave as expected**: the most common cause is a mismatch between the calibration file and the AOM hardware. In this case, the calibration file should be regenerated or updated to match the current AOM and voltage range.
 

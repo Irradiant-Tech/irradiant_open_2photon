@@ -23,8 +23,8 @@ from print_preprocessing.signals import (
     filter_signals_by_reference,
     generate_signals_all_frames,
 )
+from utils.flags import StopFlag
 from utils.scale_signals import scale_signals
-from utils.stop_flag import StopFlag
 
 
 def run_print_job(

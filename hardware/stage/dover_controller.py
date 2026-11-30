@@ -158,7 +158,7 @@ class DoverController:
                 pos = self.get_position()
                 if pos is not None:
                     self.position = pos
-                time.sleep(THREADING_CONFIG["position_monitor_interval"])
+                time.sleep(THREADING_CONFIG["position_monitor_interval_s"])
 
         threading.Thread(target=monitor_position, daemon=True).start()
         print(f"{self.gui_axis} axis: Connected to DoverController")

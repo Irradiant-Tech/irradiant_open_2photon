@@ -8,9 +8,10 @@ from nidaqmx.constants import AcquisitionType
 from nidaqmx.system.device import Device
 
 from config import CHANNEL_ORDER, CHANNELS, DAQ_DEVICE, DTYPE_DAQ, TIMING
+from hardware.voltage_device.utils import AOM_OFF_PAD_VALUES, pad_and_stack_signals
 from utils.channel_validation import normalize_and_validate_channels
+from utils.flags import Outputting, StopFlag
 from utils.scale_signals import scale_signals
-from utils.stop_flag import StopFlag
 
 
 def is_daq_connected() -> bool:
@@ -63,8 +64,6 @@ def execute_analog_output_daq(
     All buffers must be equal length and scaled to their voltage ranges.
     Returns True if all samples are written successfully, False if stopped or failed.
     """
-    num_samples = len(channel_0_x_galvo)
-
     scaled_channels = scale_signals(
         signals=[
             channel_0_x_galvo,
@@ -77,7 +76,12 @@ def execute_analog_output_daq(
         clip=True,
     )
 
-    output_array = np.vstack(scaled_channels)
+    # Add AOM off sample while holding other channels at their final values.
+    output_array = pad_and_stack_signals(
+        scaled_channels, pad=1, dtype=DTYPE_DAQ, pad_values=AOM_OFF_PAD_VALUES
+    )
+    num_samples = output_array.shape[1]
+
     ao_channels = [CHANNELS[ch]["DAQ"] for ch in CHANNEL_ORDER]
     try:
         with nidaqmx.Task() as task:
@@ -125,6 +129,7 @@ def output_constant_voltage_daq(
     channel: str | List[str],
     voltage: float | List[float],
     stop_flag: StopFlag,
+    outputting: Outputting | None = None,
 ) -> None:
     """
     Output a constant DC voltage on a single channel using the DAQ.
@@ -134,7 +139,11 @@ def output_constant_voltage_daq(
         - channel: DAQ channel (x_galvo, y_galvo, aom, or z_piezo) or list of channel names.
         - voltage: Voltage or list of voltages corresponding to channels
         - stop_flag: stop_flag.stop = True to stop output.
+        - outputting: Optional flag set to outputting = True after DAQ startup succeeds
+          and reset to False when output stops or fails.
     """
+    if outputting is not None:
+        outputting.outputting = False
     channel_names, voltages = normalize_and_validate_channels(channel, voltage)
 
     try:
@@ -144,6 +153,9 @@ def output_constant_voltage_daq(
                 task.ao_channels.add_ao_voltage_chan(CHANNELS[ch]["DAQ"])
             task.write(voltages)
             task.start()
+
+            if outputting is not None:
+                outputting.outputting = True
 
             for ch, v in zip(channel_names, voltages):
                 print(f"DAQ outputting {v} V continuously on {ch}")
@@ -165,3 +177,6 @@ def output_constant_voltage_daq(
             )
         except Exception as cleanup_error:
             print(f"Failed to reset DAQ channels to 0V: {cleanup_error}")
+        finally:
+            if outputting is not None:
+                outputting.outputting = False

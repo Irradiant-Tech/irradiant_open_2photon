@@ -53,11 +53,11 @@ matrix[x, y, z]
 ### Exposure Dose Encoding
 Array values encode the relative exposure dose at each voxel.
 - Array values are interpreted as **normalized laser power fraction** in the range `[0, 1]`:
-  - `0.0` corresponds to no exposure
+  - `0.0` maps to the first LUT voltage (0 V for a `(0, 0)` start)
   - `1.0` corresponds to 100% of the laser power
   - Values between `0.0` and `1.0` correspond to **linearly interpolated power fractions**
 
-During printing, these normalized power values are converted to AOM voltages using the calibration LUT selected in the GUI. The LUT contains physical voltages in volts and is truncated at `VOLTAGE_AMPLITUDES["aom"]` in `config.py`, then normalized to that operating range. A voxel value of `1.0` uses the configured maximum voltage and the corresponding calibrated power. See the Calibration section and [setup.md](docs/setup.md) for more details.
+During printing, these normalized power values are converted to AOM voltages using the calibration LUT selected in the GUI. The LUT contains physical voltages in volts and is truncated at the first crossing of `VOLTAGE_AMPLITUDES["aom"]` in `config.py`, if reached. A voxel value of `1.0` uses that limit, or the LUT's last voltage if the entire LUT stays below it. See the Calibration section and [setup.md](docs/setup.md) for more details.
 
 #### See [docs/examples](docs/examples/README.md) for input example files.
 
@@ -102,8 +102,8 @@ A dense, uniform matrix using a single input value will be printed.
 - Matrix Y: number of pixels in the slow scan axis
 - Matrix Z: number of layers
 - Value (0-1): normalized laser power fraction
-    - Values greater than `1.0` are clamped to `1.0`, and an empty matrix (all zeros) results in no print.
-    - A value of `1.0` corresponds to **full power at the configured AOM maximum voltage** for the selected calibration.
+    - Values are clamped to `[0, 1]`. An all-zero matrix is skipped when the LUT starts at 0 V.
+    - A value of `1.0` corresponds to **100% of the selected calibration's retained power range**.
 
 #### 1.2 Use NumPy File
 - Load a **1D, 2D, or 3D NumPy file (NPY or NPZ)** representing a voxelized print volume. Print parameters are defined in section 2 below.
@@ -165,7 +165,7 @@ The minimap provides a real-time visualization of stage position:
 ### 6. Laser Control
 
 Laser: OFF / Laser: ON
-- Toggles the AOM output voltage
+- Toggles the AOM output between 0 V and `config.VOLTAGE_AMPLITUDES["aom"]`
 - Disabled automatically while a print is running
 - Uses the detected voltage backend
 
@@ -176,12 +176,14 @@ Use **Load AOM LUT** to select a calibration CSV, or enter its path in the **AOM
 The CSV must have a header row followed by at least two data rows with exactly two columns:
 
 - Column 1: laser power in any consistent units (such as mW), non-negative and strictly increasing.
-- Column 2: physical AOM voltage in volts, non-negative and strictly increasing.
-- All values must be finite, and the first data point must be exactly `(0, 0)` so zero power maps to zero voltage.
+- Column 2: physical AOM voltage in volts, non-negative; decreasing voltages give a warning.
+- All values must be finite, and the first voltage must be below `config.VOLTAGE_AMPLITUDES["aom"]`.
+- `(0, 0)` start recommended. Otherwise, 0% maps to the first LUT voltage, and blank lines or frames will not be skipped. Produces a warning if LUT does not start with `(0,0)`.
+- A LUT that stays below `config.VOLTAGE_AMPLITUDES["aom"]` is accepted, with its last row defining 100% power.
 
-The final CSV voltage must be at least `VOLTAGE_AMPLITUDES["aom"]`; otherwise printing is rejected.
+See the [setup.md AOM power scaling](docs/setup.md#aom-power-scaling) section for more details.
 
-An example LUT measured on the reference system (0–3 V) is provided in [print_preprocessing/calibration_files/aom_voltage_lut_example.csv](print_preprocessing/calibration_files/aom_voltage_lut_example.csv).
+An example LUT measured on the reference system is provided in [print_preprocessing/calibration_files/aom_voltage_lut_example.csv](print_preprocessing/calibration_files/aom_voltage_lut_example.csv).
 
 ### 8. Joystick Support (Optional)
 If a joystick is connected, it is enabled automatically.
@@ -200,22 +202,22 @@ Joystick input is ignored while a print is running.
 
 ## Test Scripts
 
-### `tests/aom_set_power_test.py`
+### `tools/aom_set_power_test.py`
 
-This test script allows manually sending a fixed analog voltage to a specified DAQ output channel. It's currently configured to control the AOM by setting a voltage between 0 and the AOM voltage amplitude specified in `config.py`. This script can be used when testing and aligning the laser through the AOM. 
+This test script allows manually sending a fixed analog voltage to the configured AOM DAQ channel. It uses `AOM_VOLTAGE_RANGE`, from 0 to `VOLTAGE_AMPLITUDES["aom"]`, as defined in `config.py`. This script can be used when testing and aligning the laser through the AOM.
 
 To run:
 ```bash
-python tests/aom_set_power_test.py
+python tools/aom_set_power_test.py
 ```
 
-### `tests/set_voltage_all_channels.py`
+### `tools/set_voltage_all_channels.py`
 
-This test script allows manually sending a fixed analog voltage to all output channels on the connected DAQ. It's currently configured to use the voltage amplitudes and channels as defined in `config.py`.
+This test script allows manually sending a fixed analog voltage to all output channels on the DAQ. It's currently configured to use the voltage amplitudes and channels as defined in `config.py`.
 
 To run:
 ```bash
-python tests/set_voltage_all_channels.py
+python tools/set_voltage_all_channels.py
 ```
 
 ## Contributing

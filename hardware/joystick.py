@@ -142,7 +142,7 @@ class JoystickThread(QThread):
                     print(f"Joystick error, skipping cycle: {e}")
                     self.error_logged = True
 
-            time.sleep(THREADING_CONFIG["joystick_poll_interval"])
+            time.sleep(THREADING_CONFIG["joystick_poll_interval_s"])
 
         try:
             if pygame.get_init():
@@ -152,4 +152,4 @@ class JoystickThread(QThread):
 
     def stop(self) -> None:
         self.running = False
-        self.wait(THREADING_CONFIG["wait_timeout"])
+        self.wait(THREADING_CONFIG["wait_timeout_ms"])

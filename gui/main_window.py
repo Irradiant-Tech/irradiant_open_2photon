@@ -46,6 +46,7 @@ from hardware.stage.dover_controller import DoverController, shutdown_motion_syn
 from hardware.stage.stage import create_stage_controllers
 from hardware.voltage_device.voltage_devices import get_voltage_device
 from print_data.print_item import PrintItem
+from print_preprocessing.aom_voltage import AOMCalibrator
 from print_preprocessing.scan_params import ScanParams
 from printing.job_thread import LaserThread, PointscanThread
 
@@ -83,11 +84,11 @@ class IntegratedGUI(QMainWindow):
 
         self.update_timer = QTimer()
         self.update_timer.timeout.connect(self.updatePosition)
-        self.update_timer.start(THREADING_CONFIG["position_update_interval"])
+        self.update_timer.start(THREADING_CONFIG["position_update_interval_ms"])
 
         self.position_save_timer = QTimer()
         self.position_save_timer.timeout.connect(self.saveState)
-        self.position_save_timer.start(THREADING_CONFIG["state_save_interval"])
+        self.position_save_timer.start(THREADING_CONFIG["state_save_interval_ms"])
 
         self.setFocusPolicy(Qt.StrongFocus)
         self.centralWidget().setFocusPolicy(Qt.StrongFocus)
@@ -629,7 +630,7 @@ class IntegratedGUI(QMainWindow):
                         try:
                             print("Turning off laser before starting print...")
                             self.laser_thread.stop()
-                            self.laser_thread.wait(THREADING_CONFIG["wait_timeout"])
+                            self.laser_thread.wait(THREADING_CONFIG["wait_timeout_ms"])
                         except Exception as e:
                             print(f"Error turning laser off before printing: {e}")
 
@@ -643,13 +644,31 @@ class IntegratedGUI(QMainWindow):
                             raise ValueError(
                                 f"AOM LUT file not found: '{aom_lut_path}'"
                             )
+                        try:
+                            aom_calibrator = AOMCalibrator(aom_lut_path)
+                        except Exception as e:
+                            raise Exception(
+                                f"Failed to initialize AOM LUT calibration for {aom_lut_path}: {e}"
+                            )
+
+                        print(f"AOM calibration initialized with LUT: {aom_lut_path}")
+                        if aom_calibrator.warnings:
+                            response = QMessageBox.warning(
+                                self,
+                                "AOM LUT Warnings",
+                                "\n\n".join(aom_calibrator.warnings),
+                                QMessageBox.Ok | QMessageBox.Cancel,
+                                QMessageBox.Cancel,
+                            )
+                            if response != QMessageBox.Ok:
+                                return
 
                         self.pointscan_thread = PointscanThread(
                             z_stage=self.z_controller,
                             voltage_device=self.voltage_device,
                             movement_lock=self.movement_lock,
                             print_item=print_item,
-                            aom_lut_path=aom_lut_path,
+                            aom_calibrator=aom_calibrator,
                         )
 
                         self.pointscan_thread.finished.connect(self.onPointscanFinished)

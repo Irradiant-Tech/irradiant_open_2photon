@@ -13,6 +13,7 @@ from hardware.stage.stage import StageController, get_z_step_direction
 from hardware.voltage_device.voltage_devices import AnalogDevice
 from print_data.print_item import PrintItem
 from print_preprocessing.aom_voltage import AOMCalibrator
+from print_preprocessing.flat_field import FFCalibrator
 from print_preprocessing.galvo_control import (
     compute_galvo_amplitude,
     generate_x_galvo_output,
@@ -33,6 +34,7 @@ def run_print_job(
     stop_flag: StopFlag,
     print_item: PrintItem,
     aom_calibrator: AOMCalibrator,
+    ff_calibrator: FFCalibrator | None = None,
 ) -> None:
     matrix_3D = print_item.load_matrix()
     scan_params = ScanParams.from_print_item(
@@ -60,6 +62,12 @@ def run_print_job(
     if scan_params.samples_per_value > 1:
         print(
             f"Using output rate {scan_params.sample_rate_hz*10**-6:.1f} MHz, with oversampling factor of {scan_params.samples_per_value}x."
+        )
+
+    # Apply FF calibration before converting to a tensor
+    if ff_calibrator is not None:
+        ff_calibrator.apply(
+            matrix_3D, FOV_X_um, FOV_Y_um, scan_params.samples_per_value
         )
 
     # Generate AOM signals + original z-indices of non-blank frames

@@ -2,6 +2,7 @@ import zipfile
 
 import numpy as np
 import numpy.lib.format as npy_format
+from numpy.typing import DTypeLike
 
 from config import LOAD_DTYPE_NUMPY, NPZ_MATRIX_KEY
 
@@ -10,7 +11,9 @@ from config import LOAD_DTYPE_NUMPY, NPZ_MATRIX_KEY
 # -----------------------------------------------------------------------------
 
 
-def load_matrix_from_path(file_path: str) -> np.ndarray:
+def load_matrix_from_path(
+    file_path: str, load_dtype: DTypeLike = LOAD_DTYPE_NUMPY
+) -> np.ndarray:
     """Load matrix from NumPy file (NPY or NPZ). Promotes 2D arrays to 3D (adds Z-axis of size 1)."""
     matrix = np.load(file_path)
 
@@ -20,7 +23,7 @@ def load_matrix_from_path(file_path: str) -> np.ndarray:
         except KeyError:
             raise KeyError(f"NPZ file {file_path} is missing the {NPZ_MATRIX_KEY} key.")
 
-    return np.atleast_3d(matrix).astype(LOAD_DTYPE_NUMPY)
+    return np.atleast_3d(matrix).astype(load_dtype)
 
 
 def generate_dense_matrix(

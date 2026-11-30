@@ -6,3 +6,4 @@
 /gui/gui_state.json
 print_preprocessing/calibration_files/*
 !print_preprocessing/calibration_files/aom_voltage_lut_example.csv
+!print_preprocessing/calibration_files/flat_field_300umFOV_example.npy

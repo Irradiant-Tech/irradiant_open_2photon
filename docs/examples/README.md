@@ -31,7 +31,14 @@
 ## 4. AOM calibration LUT
 
 - Path: [aom_voltage_lut_example.csv](../../print_preprocessing/calibration_files/aom_voltage_lut_example.csv)
-- Columns: power (normalized to the power at 3 V), AOM voltage (V) from 0 to 3 V
+- Columns: power (W), AOM voltage (V)
 - Measured on the reference system; select it with **Load AOM LUT** in the GUI or regenerate it for your AOM.
+
+## 5. Flat-field correction example
+
+- Path: [flat_field_300umFOV_example.npy](../../print_preprocessing/calibration_files/flat_field_300umFOV_example.npy)
+- Size: (X, Y) = (300, 300)
+- Example circular gradient: `0.9` at the center, increasing to `1.0` at the outside.
+- The example represents a **300 µm × 300 µm square FOV**. Enable **Flat-Field Calibration**, select this file, and set both **Flat-field FOV X** and **Flat-field FOV Y** to **300 µm**.
 
 

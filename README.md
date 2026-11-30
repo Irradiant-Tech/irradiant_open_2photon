@@ -171,6 +171,8 @@ Laser: OFF / Laser: ON
 
 ### 7. Calibration
 
+#### 7.1 AOM LUT
+
 Use **Load AOM LUT** to select a calibration CSV, or enter its path in the **AOM LUT** field.
 
 The CSV must have a header row followed by at least two data rows with exactly two columns:
@@ -184,6 +186,17 @@ The CSV must have a header row followed by at least two data rows with exactly t
 See the [setup.md AOM power scaling](docs/setup.md#aom-power-scaling) section for more details.
 
 An example LUT measured on the reference system is provided in [print_preprocessing/calibration_files/aom_voltage_lut_example.csv](print_preprocessing/calibration_files/aom_voltage_lut_example.csv).
+
+#### 7.2 Flat-field Correction (Optional)
+
+Check **Flat-Field Calibration** to enable its path field and select a calibration file or enter its path.
+
+- Use a 2D NumPy matrix (`.npy` or `.npz`) ordered as `[x, y]` (fast axis, slow axis). For NPZ files, use the `NPZ_MATRIX_KEY` key from `config.py` (default: `"data"`).
+- A factor of `1` leaves power unchanged; factors below or above `1` decrease or increase it. Corrected values are clamped to [0, 1].
+- Enter **Flat-field FOV X / Y (µm)** for the field over which the calibration was measured. 
+- For smaller print FOVs, the corresponding centered region is linearly resampled to the print's XY dimensions and applied to every Z layer.
+
+An example is provided in [flat_field_300umFOV_example.npy](print_preprocessing/calibration_files/flat_field_300umFOV_example.npy). This 300x300 matrix represents a **300 µm × 300 µm square FOV**. When using this example, set both **Flat-field FOV X** and **Flat-field FOV Y** to **300 µm**.
 
 ### 8. Joystick Support (Optional)
 If a joystick is connected, it is enabled automatically.

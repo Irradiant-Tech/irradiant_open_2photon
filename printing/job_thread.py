@@ -8,6 +8,7 @@ from hardware.stage.utils import validate_position_limit
 from hardware.voltage_device.voltage_devices import AnalogDevice
 from print_data.print_item import PrintItem
 from print_preprocessing.aom_voltage import AOMCalibrator
+from print_preprocessing.flat_field import FFCalibrator
 from print_preprocessing.scan_params import ScanParams
 from printing.job_executor import run_print_job
 from utils.flags import StopFlag
@@ -23,6 +24,7 @@ class PointscanThread(QThread):
         movement_lock: QMutex,
         print_item: PrintItem,
         aom_calibrator: AOMCalibrator,
+        ff_calibrator: FFCalibrator | None = None,
     ) -> None:
         super().__init__()
         self.running = True
@@ -32,6 +34,7 @@ class PointscanThread(QThread):
         self.stop_flag = StopFlag()
         self.movement_lock = movement_lock
         self.aom_calibrator = aom_calibrator
+        self.ff_calibrator = ff_calibrator
 
     def run(self) -> None:
         thread_start_time = time.time()
@@ -48,6 +51,11 @@ class PointscanThread(QThread):
             # Calculate scan parameters from matrix extents
             try:
                 self.print_item.validate_print_params()
+                if self.ff_calibrator is not None:
+                    self.ff_calibrator.validate_print_fov(
+                        self.print_item.print_params["fov_x"],
+                        self.print_item.print_params["fov_y"],
+                    )
                 ScanParams.from_print_item(
                     print_item=self.print_item, voltage_device=self.voltage_device
                 )
@@ -76,6 +84,7 @@ class PointscanThread(QThread):
                 stop_flag=self.stop_flag,
                 print_item=self.print_item,
                 aom_calibrator=self.aom_calibrator,
+                ff_calibrator=self.ff_calibrator,
             )
         except Exception as e:
             error_occurred = True

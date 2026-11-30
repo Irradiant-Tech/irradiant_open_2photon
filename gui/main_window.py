@@ -13,6 +13,7 @@ from PyQt5.QtCore import QMutex, Qt, QTimer
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -47,6 +48,7 @@ from hardware.stage.stage import create_stage_controllers
 from hardware.voltage_device.voltage_devices import get_voltage_device
 from print_data.print_item import PrintItem
 from print_preprocessing.aom_voltage import AOMCalibrator
+from print_preprocessing.flat_field import FFCalibrator
 from print_preprocessing.scan_params import ScanParams
 from printing.job_thread import LaserThread, PointscanThread
 
@@ -89,9 +91,7 @@ class IntegratedGUI(QMainWindow):
         self.position_save_timer = QTimer()
         self.position_save_timer.timeout.connect(self.saveState)
         self.position_save_timer.start(THREADING_CONFIG["state_save_interval_ms"])
-
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.centralWidget().setFocusPolicy(Qt.StrongFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def initUI(self) -> None:
         self.setWindowTitle(GUI_CONFIG["window_title"])
@@ -103,6 +103,7 @@ class IntegratedGUI(QMainWindow):
         scroll_area.setWidgetResizable(True)
         scroll_area.setFrameShape(QScrollArea.NoFrame)
         self.setCentralWidget(scroll_area)
+        scroll_area.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         central_widget = QWidget()
         layout = QVBoxLayout(central_widget)
@@ -280,6 +281,9 @@ class IntegratedGUI(QMainWindow):
         calibration_group = QGroupBox("Calibration")
         calibration_group.setStyleSheet(GUI_CONFIG["group_box_style"])
         calibration_layout = QFormLayout()
+        calibration_layout.setLabelAlignment(
+            Qt.Alignment(Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter
+        )
 
         aom_lut_layout = QHBoxLayout()
         self.aom_lut_path_input = QLineEdit()
@@ -288,10 +292,52 @@ class IntegratedGUI(QMainWindow):
         self.load_aom_lut_button.clicked.connect(self.loadAOMLUTFile)
         aom_lut_layout.addWidget(self.aom_lut_path_input)
         aom_lut_layout.addWidget(self.load_aom_lut_button)
-        calibration_layout.addRow("AOM LUT:", aom_lut_layout)
+        aom_lut_label = QLabel("AOM LUT:")
+        calibration_layout.addRow(aom_lut_label, aom_lut_layout)
+
+        ff_layout = QHBoxLayout()
+        self.ff_calibration_checkbox = QCheckBox("Flat-Field Calibration:")
+        self.ff_calibration_path_input = QLineEdit()
+        self.ff_calibration_path_input.setEnabled(False)
+        self.ff_calibration_path_input.textChanged.connect(self.saveState)
+        self.load_ff_calibration_button = QPushButton("Load Flat-field")
+        self.load_ff_calibration_button.setEnabled(False)
+        self.load_ff_calibration_button.clicked.connect(self.loadFFCalibrationFile)
+        self.ff_calibration_checkbox.toggled.connect(
+            self.ff_calibration_path_input.setEnabled
+        )
+        self.ff_calibration_checkbox.toggled.connect(
+            self.load_ff_calibration_button.setEnabled
+        )
+        self.ff_calibration_checkbox.toggled.connect(self.saveState)
+        ff_layout.addWidget(self.ff_calibration_path_input)
+        ff_layout.addWidget(self.load_ff_calibration_button)
+        calibration_layout.addRow(self.ff_calibration_checkbox, ff_layout)
+
+        self.ff_fov_x_input = QLineEdit()
+        self.ff_fov_y_input = QLineEdit()
+        ff_fov_layout = QHBoxLayout()
+        for axis, field in (("X", self.ff_fov_x_input), ("Y", self.ff_fov_y_input)):
+            field.setEnabled(False)
+            field.setToolTip(f"Measured flat-field calibration FOV {axis} (µm)")
+            field.textChanged.connect(self.saveState)
+            self.ff_calibration_checkbox.toggled.connect(field.setEnabled)
+            label = QLabel(f"Flat-field FOV {axis} (µm):")
+            ff_fov_layout.addWidget(label)
+            ff_fov_layout.addWidget(field)
+        calibration_layout.addRow("", ff_fov_layout)
 
         calibration_group.setLayout(calibration_layout)
         layout.addWidget(calibration_group)
+        self.ff_calibration_checkbox.setFont(aom_lut_label.font())
+        calibration_layout.setAlignment(
+            self.ff_calibration_checkbox, Qt.AlignmentFlag.AlignVCenter
+        )
+        button_size = self.load_aom_lut_button.sizeHint().expandedTo(
+            self.load_ff_calibration_button.sizeHint()
+        )
+        self.load_aom_lut_button.setFixedSize(button_size)
+        self.load_ff_calibration_button.setFixedSize(button_size)
 
         self.pointscan_button = QPushButton("Start Print")
         self.pointscan_button.clicked.connect(self.runPointscan)
@@ -304,10 +350,10 @@ class IntegratedGUI(QMainWindow):
         def add_labeled_column(h_layout, label_text, widget, align_widget=False):
             col = QVBoxLayout()
             label = QLabel(label_text)
-            label.setAlignment(Qt.AlignCenter)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             col.addWidget(label)
             if align_widget:
-                widget.setAlignment(Qt.AlignCenter)
+                widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
             col.addWidget(widget)
             h_layout.addLayout(col)
 
@@ -622,6 +668,14 @@ class IntegratedGUI(QMainWindow):
             self.aom_lut_path_input, "Select AOM LUT File", "CSV Files (*.csv)"
         )
 
+    def loadFFCalibrationFile(self) -> None:
+        """Select a flat-field calibration matrix."""
+        self._loadFile(
+            self.ff_calibration_path_input,
+            "Select Flat-Field Calibration File",
+            "NumPy Files (*.npy *.npz)",
+        )
+
     def runPointscan(self) -> None:
         if not self.is_printing:
             if self.movement_lock.tryLock():
@@ -663,12 +717,39 @@ class IntegratedGUI(QMainWindow):
                             if response != QMessageBox.Ok:
                                 return
 
+                        ff_calibrator = None
+                        if self.ff_calibration_checkbox.isChecked():
+                            ff_calibration_file = self.ff_calibration_path_input.text()
+                            if not os.path.isfile(ff_calibration_file):
+                                raise ValueError(
+                                    f"Flat-field calibration file not found: '{ff_calibration_file}'"
+                                )
+                            try:
+                                ff_fov_x = float(self.ff_fov_x_input.text())
+                                ff_fov_y = float(self.ff_fov_y_input.text())
+                            except ValueError:
+                                raise ValueError(
+                                    "Flat-field FOV X and Y must be numbers (µm)."
+                                )
+                            try:
+                                ff_calibrator = FFCalibrator(
+                                    ff_calibration_file, ff_fov_x, ff_fov_y
+                                )
+                            except Exception as e:
+                                raise Exception(
+                                    f"Failed to initialize flat-field calibration for {ff_calibration_file}: {e}"
+                                )
+                            print(
+                                f"Flat-field calibration initialized with file: {ff_calibration_file}"
+                            )
+
                         self.pointscan_thread = PointscanThread(
                             z_stage=self.z_controller,
                             voltage_device=self.voltage_device,
                             movement_lock=self.movement_lock,
                             print_item=print_item,
                             aom_calibrator=aom_calibrator,
+                            ff_calibrator=ff_calibrator,
                         )
 
                         self.pointscan_thread.finished.connect(self.onPointscanFinished)
@@ -755,6 +836,10 @@ class IntegratedGUI(QMainWindow):
             "use_dense": self.dense_radio.isChecked(),
             "npy_path": self.npy_path_input.text(),
             "aom_lut_path": self.aom_lut_path_input.text(),
+            "ff_calibration_enabled": self.ff_calibration_checkbox.isChecked(),
+            "ff_calibration_path": self.ff_calibration_path_input.text(),
+            "ff_fov_x": self.ff_fov_x_input.text(),
+            "ff_fov_y": self.ff_fov_y_input.text(),
             "x_position": self.x_controller.position,
             "y_position": self.y_controller.position,
             "z_position": self.z_controller.position,
@@ -819,6 +904,12 @@ class IntegratedGUI(QMainWindow):
             )
             self.npy_path_input.setText(state.get("npy_path", ""))
             self.aom_lut_path_input.setText(state.get("aom_lut_path", ""))
+            self.ff_calibration_path_input.setText(state.get("ff_calibration_path", ""))
+            self.ff_fov_x_input.setText(state.get("ff_fov_x", ""))
+            self.ff_fov_y_input.setText(state.get("ff_fov_y", ""))
+            self.ff_calibration_checkbox.setChecked(
+                state.get("ff_calibration_enabled", False)
+            )
 
             use_dense = state.get("use_dense", True)
             if use_dense:
